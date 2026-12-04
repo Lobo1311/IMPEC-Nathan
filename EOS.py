@@ -134,6 +134,24 @@ class CubicEOS:
         self.CalculateCompressibilityFactors(P, T, x)
         rhoMolar = P / (self.fZ * R * T)
 
+        # ---- aqueous density: Garcia (2001) apparent molar volume -------
+        MW_H2O = 0.018015268         #* kg/mol
+        MW_CO2 = 0.0440098           #* kg/mol
+        rho_w_ref = 997.96624546     #* kg/m^3 at p_res
+        c_w = 3.85e-10               #* 1/Pa
+        p_ref = 10.0e6               #* 100 bar (reference pressure)
+        t_ref = 273.15               #* reference temperature (0°C)
+
+        MW_l = x[0] * MW_CO2 + (1.0 - x[0]) * MW_H2O
+        X_l_CO2 = x[0] * MW_CO2 / MW_l                     # mass fraction
+        T_c = T - t_ref
+        Vphi = (37.51 - 9.585e-2 * T_c + 8.740e-4 * T_c**2 - 5.044e-7 * T_c**3) * 1e-6
+        rho_co2_diss = MW_CO2 / Vphi
+        rho_w_p = rho_w_ref * np.exp(c_w * (P - p_ref))
+        rho_l_mass = 1.0 / ((1.0 - X_l_CO2) / rho_w_p + X_l_CO2 / rho_co2_diss)
+        rho_l_molar = rho_l_mass / MW_l
+        rhoMolar[0] = rho_l_molar  #* liquid phase molar density
+
         return rhoMolar
 
     def SolveCubicEOS(self, A, B, i):
@@ -219,7 +237,7 @@ class PengRobinsonParams(EOSParams):
         return t1 + t2 + t31 * t32
 
 
-class ModRedlichKwongParams(EOSParams):
+class RedlichKwongParams(EOSParams):
     def __init__(self, omegaCO2=0.228, omegaH2O=0.344, TcCO2=304.19, TcH2O=647.14, PcCO2=7380000, PcH2O=22064000):
         super().__init__(omegaCO2, omegaH2O, TcCO2, TcH2O, PcCO2, PcH2O)
 
@@ -249,7 +267,7 @@ class ModRedlichKwongParams(EOSParams):
 
         return t1 + t2 + t31 * t32
 
-class RedlichKwongParamsV2(ModRedlichKwongParams):
+class RedlichKwongParamsWithSqrtT(RedlichKwongParams):
     def __init__(self, omegaCO2=0.228, omegaH2O=0.344, TcCO2=304.19, TcH2O=647.14, PcCO2=7380000, PcH2O=22064000):
         super().__init__(omegaCO2, omegaH2O, TcCO2, TcH2O, PcCO2, PcH2O)
 
@@ -258,7 +276,7 @@ class RedlichKwongParamsV2(ModRedlichKwongParams):
     def CalculateAlpha(self, T, i):
         return (self.fTc[i] / T)**0.5
 
-class RedlichKwongSoaveParams(ModRedlichKwongParams):
+class RedlichKwongSoaveParams(RedlichKwongParams):
     def __init__(self, omegaCO2=0.228, omegaH2O=0.344, TcCO2=304.19, TcH2O=647.14, PcCO2=7380000, PcH2O=22064000):
         super().__init__(omegaCO2, omegaH2O, TcCO2, TcH2O, PcCO2, PcH2O)
 
@@ -272,16 +290,115 @@ class RedlichKwongSoaveParams(ModRedlichKwongParams):
             lambdaValue = 0.48 + 1.574 * omega - 0.176 * omega ** 2
             self.fLambda[i] = lambdaValue
 
+class SpycherPruess2003:
+    def __init__(self):
+        self.MW_CO2 = 0.0440098
+        self.MW_H2O = 0.018015268
+
+    def CalculateGasFugacity(self, P, T):
+        """Dimensionless RK parameters.  a is converted from the Spycher units
+        (bar cm^6 K^0.5 mol^-2) to SI by the factor 1e-7."""
+        a_co2 = (7.54e7 - 4.02e4 * T) * 1e-7
+        b_co2 = 27.80e-6
+        A = a_co2 * P / (R**2 * T**2.5)
+        B = b_co2 * P / (R * T)
+
+        a_h2o_co2 = 7.89e7 * 1e-7
+        b_h2o = 18.18e-6
+        Z = self.SolveCubic(A, B)
+
+        b_i = np.array([b_co2, b_h2o])
+        sum_xa = np.array([a_co2, a_h2o_co2])
+
+        lnphi = (b_i / b_co2 * (Z - 1.0) - np.log(Z - B) - A / B * (2.0 * sum_xa / a_co2 - b_i / b_co2) * np.log(1.0 + B / Z))
+        return np.exp(lnphi)
+
+    def SolveCubic(self, A, B):
+        def RKCoeff(A, B):
+            a = 1
+            b = -1
+            c = A - B - B ** 2
+            d = -A * B
+
+            return [a, b, c, d]
+        
+        coeffs = RKCoeff(A, B)
+        roots = np.roots(coeffs)
+
+        #* Return the real root (the one that corresponds to the physical solution)
+        real_roots = roots[np.abs(roots.imag) < 1e-8].real
+        possible_roots = real_roots[real_roots > B]
+
+        if len(possible_roots) == 0:
+            raise ValueError("No valid real roots found for the cubic equation of state.") 
+        
+        return max(possible_roots) #* For gas phase, return the largest possible real root
+
+    def CalculateKRatios(self, P, T, x=None):
+        R_BAR = 83.14                   # bar.cm^3/(mol.K)  -- Spycher-Pruess units
+
+        # Calculate vapor-phase fugacity coefficients
+        phiCO2, phiH2O = self.CalculateGasFugacity(P, T)
+
+        # Calculate reference equilibrium constants
+        p_bar = P / 1e5
+        T_c = T - 273.15
+        K0_H2O = 10.0 ** (-2.209 + 3.097e-2 * T_c - 1.098e-4 * T_c**2 + 2.048e-7 * T_c**3)
+        K0_CO2 = 10.0 ** (1.189 + 1.304e-2 * T_c - 5.446e-5 * T_c**2)
+
+        A = (K0_H2O / (phiH2O * p_bar)) * np.exp((p_bar - 1.0) * 18.1 / (R_BAR * T))
+        B = (phiCO2 * p_bar / (55.508 * K0_CO2)) * np.exp(-(p_bar - 1.0) * 32.6 / (R_BAR * T))
+
+        # Calculate mutual solubilities
+        xCO2 = B * (1 - A) / (1 - A * B)
+        yH2O = A * (1 - B) / (1 - A * B)
+
+        # Calculate K ratios
+        KCO2 = xCO2 / (1 - yH2O)
+        KH2O = (1 - xCO2) / yH2O
+
+        return [KCO2, KH2O]
+
+    def CalculatePhaseMolarDensity(self, P, T, x):
+        a_co2 = (7.54e7 - 4.02e4 * T) * 1e-7
+        b_co2 = 27.80e-6
+        A = a_co2 * P / (R**2 * T**2.5)
+        B = b_co2 * P / (R * T)
+
+        Z = self.SolveCubic(A, B)
+        rho_g_molar = P / (Z * R * T)
+
+        # ---- aqueous density: Garcia (2001) apparent molar volume -------
+        MW_H2O = 0.018015268         #* kg/mol
+        MW_CO2 = 0.0440098           #* kg/mol
+        rho_w_ref = 997.96624546     #* kg/m^3 at p_res
+        c_w = 3.85e-10               #* 1/Pa
+        p_ref = 10.0e6               #* 100 bar (reference pressure)
+        t_ref = 273.15               #* reference temperature (0°C)
+
+        MW_l = x[0] * MW_CO2 + (1.0 - x[0]) * MW_H2O
+        X_l_CO2 = x[0] * MW_CO2 / MW_l                     # mass fraction
+        T_c = T - t_ref
+        Vphi = (37.51 - 9.585e-2 * T_c + 8.740e-4 * T_c**2 - 5.044e-7 * T_c**3) * 1e-6
+        rho_co2_diss = MW_CO2 / Vphi
+        rho_w_p = rho_w_ref * np.exp(c_w * (P - p_ref))
+        rho_l_mass = 1.0 / ((1.0 - X_l_CO2) / rho_w_p + X_l_CO2 / rho_co2_diss)
+        rho_l_molar = rho_l_mass / MW_l
+
+        return [rho_l_molar, rho_g_molar]
+
+
 if __name__ == "__main__":
     # Example usage
-    params = PengRobinsonParams()
-    eos = CubicEOS(params)
+    # params = PengRobinsonParams()
+    # eos = CubicEOS(params)
+    eos = SpycherPruess2003()
     P = 10.0e6  # Pressure in Pa
     T = 313.15  # Temperature in K
     x = np.array([0.3, 0.6, 0.7, 0.4])  # Mole fractions (co2 l, co2 g, h2o l, h2o g)
     x = np.array([0.021722781329965243, 0.9956958962440414, 0.9782772186700348, 0.004304103755958577])
 
-    eos.CalculateCompressibilityFactors(P, T, x)
-    print("Compressibility factors:", eos.fZ)
+    #eos.CalculateCompressibilityFactors(P, T, x)
+    #print("Compressibility factors:", eos.fZ)
     print("K ratios:", eos.CalculateKRatios(P, T, x))
     print("Phase molar densities:", eos.CalculatePhaseMolarDensity(P, T, x))

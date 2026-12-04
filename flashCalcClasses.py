@@ -145,9 +145,8 @@ class Compositional_H2O_CO2_NaCl:
         self.fP = 0.0
         self.fT = 0.0
 
-        self.fEOS = CubicEOS(PengRobinsonParams())
+        self.fEOS = CubicEOS(RedlichKwongParams())
         self.SetX([0.0, 1.0, 1.0, 0.0, 0.0, 1.0])
-        self.SetRhoM(55000, 15000, 37050.0)
 
     def GetComponent(self, ComponentIdx):
         components = {

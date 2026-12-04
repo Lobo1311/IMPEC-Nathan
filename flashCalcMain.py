@@ -136,6 +136,7 @@ def ComparingSpycherPruess():
     x_nacl_s = 1.0
 
     compositional = Compositional_H2O_CO2_NaCl()
+    compositional.fEOS = SpycherPruess2003()
     compositional.fP = params.p_res
     compositional.fT = params.T_K
     compositional.SetX([x_co2_l, x_co2_g, x_h2o_l, x_h2o_g, x_nacl_l, x_nacl_s])
