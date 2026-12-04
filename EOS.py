@@ -350,12 +350,15 @@ class SpycherPruess2003:
         B = (phiCO2 * p_bar / (55.508 * K0_CO2)) * np.exp(-(p_bar - 1.0) * 32.6 / (R_BAR * T))
 
         # Calculate mutual solubilities
-        xCO2 = B * (1 - A) / (1 - A * B)
-        yH2O = A * (1 - B) / (1 - A * B)
+        x_g_CO2 = B * (1 - A) / (1 - A * B)
+        x_l_H2O = A * (1 - B) / (1 - A * B)
+
+        x_l_CO2 = 1 - x_l_H2O
+        x_g_H2O = 1 - x_g_CO2
 
         # Calculate K ratios
-        KCO2 = xCO2 / (1 - yH2O)
-        KH2O = (1 - xCO2) / yH2O
+        KCO2 = x_l_CO2 / x_g_CO2
+        KH2O = x_l_H2O / x_g_H2O
 
         return [KCO2, KH2O]
 

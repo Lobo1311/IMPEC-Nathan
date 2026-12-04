@@ -146,6 +146,7 @@ class Compositional_H2O_CO2_NaCl:
         self.fT = 0.0
 
         self.fEOS = CubicEOS(RedlichKwongParams())
+        self.fEOS = SpycherPruess2003()
         self.SetX([0.0, 1.0, 1.0, 0.0, 0.0, 1.0])
 
     def GetComponent(self, ComponentIdx):
