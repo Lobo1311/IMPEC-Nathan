@@ -236,7 +236,6 @@ class PengRobinsonParams(EOSParams):
 
         return t1 + t2 + t31 * t32
 
-
 class RedlichKwongParams(EOSParams):
     def __init__(self, omegaCO2=0.228, omegaH2O=0.344, TcCO2=304.19, TcH2O=647.14, PcCO2=7380000, PcH2O=22064000):
         super().__init__(omegaCO2, omegaH2O, TcCO2, TcH2O, PcCO2, PcH2O)

@@ -24,9 +24,11 @@ Dependencies: numpy.  matplotlib and the csv module only for the comparison.
 import os
 import sys
 import csv
+import pandas as pd
 import numpy as np
 
 from flashCalcClasses import Compositional_H2O_CO2_NaCl
+import time
 
 # =====================================================================
 # 0.  Constants
@@ -194,6 +196,7 @@ def spycher_pruess_eq(p_pa, T_k, par):
 compositional = Compositional_H2O_CO2_NaCl()
 
 def flash(z, p_pa, T_k, par, eq=None):
+    raise NotImplementedError("flash() is now in Compositional_H2O_CO2_NaCl; use compositional.FlashCalculationV2() instead.")
     """Two-component flash at fixed (p, T).
 
     Because the equilibrium compositions depend only on (p, T), the phase
@@ -288,15 +291,15 @@ def relperm(Sw, Sg, par):
 def cell_state(p, N, par, eq=None):
     NT = N.sum()
     z = N[ICO2] / NT
-    V, Sl, Sg, x_l, x_g, rho_l, rho_g = flash(z, p, par.T_K, par, eq)
-    Vt = V * NT / rho_g + (1.0 - V) * NT / rho_l
-    # compositional.FlashCalculationV2(p, par.T_K, z, 1.0 - z, 0.0)
-    # Vt = compositional.fGasPhase.fD * NT / compositional.fGasPhase.frhoM + (1.0 - compositional.fGasPhase.fD) * NT / compositional.fLiquidPhase.frhoM
-    # return dict(V=compositional.fGasPhase.fD, Sl=compositional.fLiquidPhase.fS, Sg=compositional.fGasPhase.fS, x_l=compositional.fCO2.fx[0], x_g=compositional.fCO2.fx[1],
-    #             rho_l=compositional.fLiquidPhase.frhoM, rho_g=compositional.fGasPhase.frhoM, Vt=Vt, z=z)
-    return dict(V=V, Sl=Sl, Sg=Sg, x_l=x_l, x_g=x_g,
-                rho_l=rho_l, rho_g=rho_g, Vt=Vt, z=z)
+    # V, Sl, Sg, x_l, x_g, rho_l, rho_g = flash(z, p, par.T_K, par, eq)
+    # Vt = V * NT / rho_g + (1.0 - V) * NT / rho_l
+    # return dict(V=V, Sl=Sl, Sg=Sg, x_l=x_l, x_g=x_g,
+    #         rho_l=rho_l, rho_g=rho_g, Vt=Vt, z=z)
 
+    compositional.FlashCalculationV2(p, par.T_K, z, 1.0 - z, 0.0)
+    Vt = compositional.fGasPhase.fD * NT / compositional.fGasPhase.frhoM + (1.0 - compositional.fGasPhase.fD) * NT / compositional.fLiquidPhase.frhoM
+    return dict(V=compositional.fGasPhase.fD, Sl=compositional.fLiquidPhase.fS, Sg=compositional.fGasPhase.fS, x_l=compositional.fCO2.fx[0], x_g=compositional.fCO2.fx[1],
+                rho_l=compositional.fLiquidPhase.frhoM, rho_g=compositional.fGasPhase.frhoM, Vt=Vt, z=z)
 
 def Vt_of(p, N, par, eq=None):
     return cell_state(p, N, par, eq)["Vt"]
@@ -352,10 +355,10 @@ class Simulator:
         self.p = np.full(n, par.p_res)
         self.N = np.zeros((n, NC))
 
-        st0 = flash(1e-12, par.p_res, par.T_K, par)
-        self.N[:, IH2O] = par.phi * st0[5]
-        #compositional.FlashCalculationV2(par.p_res, par.T_K, 1e-12, 1.0 - 1e-12, 0.0)
-        #self.N[:, IH2O] = par.phi * compositional.fLiquidPhase.frhoM          # rho_l_molar at z ~ 0
+        # st0 = flash(1e-12, par.p_res, par.T_K, par)
+        # self.N[:, IH2O] = par.phi * st0[5]
+        compositional.FlashCalculationV2(par.p_res, par.T_K, 1e-12, 1.0 - 1e-12, 0.0)
+        self.N[:, IH2O] = par.phi * compositional.fLiquidPhase.frhoM          # rho_l_molar at z ~ 0
         self.N[:, ICO2] = 0.0
 
         self.T_int = par.perm * par.area / par.dx
@@ -542,7 +545,7 @@ def find_reference(time):
         i = sys.argv.index("--ref")
         if i + 1 < len(sys.argv):
             return sys.argv[i + 1] if os.path.exists(sys.argv[i + 1]) else None
-    for path in (REF, os.path.join(os.getcwd(), f"MRST_eCPA_results_t_{time:.0f}.csv")):
+    for path in (REF, os.path.join(os.getcwd(), f"MRST_eCPA_results_t_{time:.0f}s.csv")):
         if os.path.exists(path):
             return path
     return None
@@ -590,6 +593,7 @@ def compare(sim, ref):
 
 
 def main(plot=True):
+    start_time = time.time()
     par = Params()
     print("Benchmark configuration")
     print("  L = %.0f m, Nx = %d, dx = %.1f m, k = %.3g m2, phi = %.2f"
@@ -614,6 +618,13 @@ def main(plot=True):
         z = sim.watch_z[i]
         Sg = sim.watch_Sg[i]
         p = sim.watch_p[i]
+
+        #* Saving data
+        EOS_name = type(compositional.fEOS).__name__
+        if EOS_name == "CubicEOS":
+            EOS_name = type(compositional.fEOS.fParams).__name__
+        pd.DataFrame({"x_m": np.linspace(0.5 * par.dx, par.L - 0.5 * par.dx, par.ncell),
+                      "z_CO2": z, "Sg": Sg, "pressure_Pa": p}).to_csv(f"impec_{EOS_name}_t_{t:.0f}s.csv", index=False)
 
         ref_path = find_reference(t)
         if ref_path is None:
@@ -651,43 +662,9 @@ def main(plot=True):
             fig.savefig(f"impec1d_mrst_t_{t:.0f}.png", dpi=140)
             print(f"\nwrote impec1d_mrst_t_{t:.0f}.png")
 
+    now = time.time()
+    print("\nTotal runtime: %.2f s" % (now - start_time))
 
-    # ref_path = find_reference(sim)
-    # if ref_path is None:
-    #     print("\nMRST reference not found -- skipping the comparison.")
-    #     print("Put MRST_eCPA_results.csv next to this script, or run with")
-    #     print("  python impec1d_mrst.py --ref /path/to/MRST_eCPA_results.csv")
-    #     return sim
-    # print("\nreference: %s" % ref_path)
-    # ref = load_reference(ref_path)
-    # x = compare(sim, ref)
-
-    # if plot:
-    #     try:
-    #         import matplotlib
-    #         matplotlib.use("Agg")
-    #         import matplotlib.pyplot as plt
-    #     except ImportError:
-    #         return sim
-    #     fig, ax = plt.subplots(3, 1, figsize=(7, 9), sharex=True)
-    #     ax[0].plot(x, sim.z, "-", label="ours (IMPEC + Spycher-Pruess)")
-    #     ax[0].plot(ref["x_m"], ref["z_CO2"], "o", ms=3, label="MRST eCPA")
-    #     ax[0].set_ylabel("$z_{CO_2}$")
-    #     ax[1].plot(x, sim.Sg, "-")
-    #     ax[1].plot(ref["x_m"], ref["Sg"], "o", ms=3)
-    #     ax[1].set_ylabel("$S_g$")
-    #     ax[2].plot(x, sim.p / 1e5, "-")
-    #     ax[2].plot(ref["x_m"], ref["pressure_Pa"] / 1e5, "o", ms=3)
-    #     ax[2].set_ylabel("pressure [bar]")
-    #     ax[2].set_xlabel("distance [m]")
-    #     for a in ax:
-    #         a.grid(alpha=0.3)
-    #     ax[0].legend()
-    #     ax[0].set_xlim(0, 40)
-    #     fig.suptitle(f"1D IMPEC vs MRST eCPA, t = {sim.t:.0f} s")
-    #     fig.tight_layout()
-    #     fig.savefig(f"impec1d_mrst_t_{sim.t:.0f}.png", dpi=140)
-    #     print(f"\nwrote impec1d_mrst_t_{sim.t:.0f}.png")
     return sim
 
 
